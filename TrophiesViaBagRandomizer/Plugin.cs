@@ -170,9 +170,8 @@ public class Plugin : BaseUnityPlugin
                             Bag fresh_bag = new(drop.m_chance, drop.m_prefab);
                             string action_taken = "";
 
-                            if (bags.ContainsKey(enemy_name))
+                            if (bags.TryGetValue(enemy_name, out Bag save_game_bag))
                             {
-                                Bag save_game_bag = bags[enemy_name];
                                 bool updated_bag = fresh_bag.TryProgressFrom(save_game_bag);
                                 bags[enemy_name] = fresh_bag;
                                 action_taken = updated_bag ? "Restored" : "Re-initialized";
