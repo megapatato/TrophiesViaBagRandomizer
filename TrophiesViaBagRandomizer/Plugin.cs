@@ -87,25 +87,24 @@ public class Plugin : BaseUnityPlugin
             {
                 Winner = Size - 1;
                 Tries = starting_tries % Size;
-                Logger.LogDebug($"Bag.Reset overflowed past size of {Size} with {starting_tries}! Assigning {Winner} as winner and initializing bag at {Tries}");
+                Logger.LogDebug($"Bag.Reset overflowed past size {Size} with starting tries of {starting_tries}. Assigning {Winner} as winner and initializing bag at {Tries}");
             } else {
                 Winner = UnityEngine.Random.Range(starting_tries, Size);
                 Tries = starting_tries;
             }
-            Logger.LogDebug($"Bag.Reset! {PrettyPrint()}");
         }
 
         public bool NewTry(int enemy_level)
         {
             int ending_tries = Tries + (int)Mathf.Pow(2, enemy_level - 1);
             bool awarding = (Tries <= Winner) && (Winner < ending_tries);
-            Logger.LogDebug($"Bag.NewTry update: tries {Tries}; level {enemy_level}; ending_tries {ending_tries}; winner at {Winner}; awarding {awarding}");
+            Logger.LogDebug($"Bag update: tries {Tries}; level {enemy_level}; ending_tries {ending_tries}; winner at {Winner}; awarding {awarding}");
             Tries = ending_tries;
 
             int overflow = ending_tries - Size;
             if (overflow >= 0)
             {
-                Logger.LogDebug($"Bag.NewTry this bag has run out; resetting with {overflow} initial tries.");
+                Logger.LogDebug($"This bag has run out; resetting with {overflow} initial tries.");
                 Reset(overflow);
             }
             
@@ -114,10 +113,14 @@ public class Plugin : BaseUnityPlugin
 
         public string PrettyPrint()
         {
-            return $"{Tries} tries of {Size} maximum, award at {Winner}:\t{Trophy.GetName()}";
+            return $"{Tries,3} tries of {Size,3} maximum, award at {Winner,3}: {Trophy.GetName()}";
         }
 
-        public bool ProgressFrom(Bag other_bag)
+        /// <summary>
+        /// Update this bag's Tries & Winner from other_bag's, if they have the same underlying probability.
+        /// Used in case IronGate changes trophy drop probabilities between game versions.
+        /// </summary>
+        public bool TryProgressFrom(Bag other_bag)
         {
             if (Probability == other_bag.Probability) {
                 Tries = other_bag.Tries;
@@ -134,14 +137,13 @@ public class Plugin : BaseUnityPlugin
     public static class TrophyBags
     {
         /// <summary>
-        /// Dictionary to map an enemy character's name (akin to its type) to the relevant bag-type object tracking progress towards a trophy.
+        /// Dictionary to map an enemy's name to the relevant bag.
+        /// Since "prefabs" are unknowable at game-time and are only an editor-time feature,
+        /// this relies on string comparison to map a GameObject instance to the relevant bag.
+        /// This tracker is initialized at Player.Load from the character's save game.
+        /// Then it is updated at ZNetScene.Awake (after Character discovery).
         /// </summary>
         public static Dictionary<string, Bag> bags = [];
-
-        /// <summary>
-        /// Dictionary to map trophy's string name to the prefab GameObject it relates to.
-        /// </summary>
-        // public static Dictionary<string, GameObject> TrophyNameToGameObject = [];
 
         public static string PrettyPrint()
         {
@@ -155,51 +157,61 @@ public class Plugin : BaseUnityPlugin
             allPrefabs.AddRange(ZNetScene.instance.m_nonNetViewPrefabs);
             allPrefabs.AddRange(ZNetScene.instance.m_prefabs);
 
-            foreach (GameObject character in allPrefabs.Where(x => x.GetComponent<Character>() != null).OrderBy(x => x.name))
+            // For all enemies in the game, generate a bag, and update it from the character's save data if available
+            foreach (GameObject some_object in allPrefabs.Where(x => x.GetComponent<Character>() != null).OrderBy(x => x.name))
             {
-                if (character.TryGetComponent<CharacterDrop>(out var chardrop)) {
+                if (some_object.TryGetComponent<CharacterDrop>(out var chardrop)) {
                     foreach (CharacterDrop.Drop drop in chardrop.m_drops)
                     {
                         drop.m_prefab.TryGetComponent<ItemDrop>(out var component);
                         if (component != null && component.m_itemData.m_shared.m_itemType == ItemDrop.ItemData.ItemType.Trophy)
                         {
-                            string enemy_name = character.GetComponent<Character>().GetName();
+                            string enemy_name = some_object.GetComponent<Character>().GetName();
                             Bag fresh_bag = new(drop.m_chance, drop.m_prefab);
+                            string action_taken = "";
 
                             if (bags.ContainsKey(enemy_name))
                             {
-                                Bag stale_bag = bags[enemy_name];
-                                fresh_bag.ProgressFrom(stale_bag);  // keeps only Tries & Winner, if appropriate
+                                Bag save_game_bag = bags[enemy_name];
+                                bool updated_bag = fresh_bag.TryProgressFrom(save_game_bag);
                                 bags[enemy_name] = fresh_bag;
+                                action_taken = updated_bag ? "Restored" : "Re-initialized";
                             }
-                            else
-                            {
+                            else {
                                 bags.Add(enemy_name, fresh_bag);
+                                action_taken = "Created new";
                             }
+                            Logger.LogDebug($"{action_taken,14} bag for {enemy_name,30}\t-> {bags[enemy_name].PrettyPrint()}");
                         }
                     }
                 }
             }
         }
 
-        public static void ProgressFrom(ZPackage payload)
+        public static void LoadZPackage(ZPackage payload)
         {
             try
             {
                 int NumSavedBags = payload.ReadInt();
                 for (int i = 0; i < NumSavedBags; i++)
                 {
-                    string enemy_char = payload.ReadString();
+                    string enemy_name = payload.ReadString();
                     int this_tries = payload.ReadInt();
                     float this_probability = payload.ReadSingle();
                     int this_winner = payload.ReadInt();
-                    GameObject this_trophy = bags[enemy_char].Trophy;
-                    Bag this_bag = new(this_tries, this_probability, this_winner, this_trophy);
-                    bool progressed = bags[enemy_char].ProgressFrom(this_bag);
-                    if (progressed)
-                    {
-                        Logger.LogDebug($"Updated from save-game: {bags[enemy_char].PrettyPrint()}");
+
+                    GameObject this_trophy = bags[enemy_name].Trophy;   // if Trophy is unknown, the ZNetScene.Awake hasn't run yet and so the GameObject is unknown
+                    Bag save_game_bag = new(this_tries, this_probability, this_winner, this_trophy);
+
+                    if (bags.ContainsKey(enemy_name)) {
+                        bool updated_bag = bags[enemy_name].TryProgressFrom(save_game_bag);
+                        Logger.LogDebug((updated_bag ? "Imported" : "Reset") + $" bag! {enemy_name,30}\t-> {bags[enemy_name].PrettyPrint()}");
                     }
+                    else
+                    {
+                        Logger.LogInfo($"Bag for {enemy_name} no longer found in game's enemy name list; ignoring its data");
+                    }
+                    
                 }
             }
             catch (Exception ex)
@@ -212,12 +224,12 @@ public class Plugin : BaseUnityPlugin
         {
             ZPackage payload = new();
             payload.Write(bags.Count);
-            foreach (string enemy_char in bags.Keys)
+            foreach (string enemy_name in bags.Keys)
             {
-                payload.Write(enemy_char);
-                payload.Write(bags[enemy_char].Tries);
-                payload.Write(bags[enemy_char].Probability);
-                payload.Write(bags[enemy_char].Winner);
+                payload.Write(enemy_name);
+                payload.Write(bags[enemy_name].Tries);
+                payload.Write(bags[enemy_name].Probability);
+                payload.Write(bags[enemy_name].Winner);
             }
             return payload;
         }
@@ -238,7 +250,7 @@ public class Plugin : BaseUnityPlugin
     {
         private static void Postfix()
         {
-            Logger.LogDebug("ZNetScene_Awake_Patch_Postfix");
+            Logger.LogDebug($"{MethodBase.GetCurrentMethod().DeclaringType.Name}.{MethodBase.GetCurrentMethod().Name}");
             TrophyBags.UpdateFromZNet();
         }
     }
@@ -249,13 +261,17 @@ public class Plugin : BaseUnityPlugin
     {
         static void Postfix(Player __instance)
         {
-            Logger.LogDebug("Player_Start_Patch_Postfix");
-            ZDOID zDoID = __instance.GetZDOID();
+            Logger.LogDebug($"{MethodBase.GetCurrentMethod().DeclaringType.Name}.{MethodBase.GetCurrentMethod().Name}");
+            if (__instance.GetZDOID() == ZDOID.None)
+            {
+                Logger.LogDebug("No ZDOID yet; skipping load");
+                return;
+            }
             if (__instance.m_customData.TryGetValue(MyPluginInfo.PLUGIN_NAME, out string data))
             {
                 Logger.LogDebug($"<<{MyPluginInfo.PLUGIN_NAME}>> key found in player.m_customData; loading trophy progress");
                 ZPackage payload = new(data);
-                TrophyBags.ProgressFrom(payload);
+                TrophyBags.LoadZPackage(payload);
             }
             else
             {
@@ -271,16 +287,16 @@ public class Plugin : BaseUnityPlugin
     {
         static void Prefix(Player __instance)
         {
-            Logger.LogDebug("Player_Save_Patch_Prefix");
+            Logger.LogDebug($"{MethodBase.GetCurrentMethod().DeclaringType.Name}.{MethodBase.GetCurrentMethod().Name}");
 			if (Player.m_localPlayer == null || __instance != Player.m_localPlayer)
 			{
-				Logger.LogDebug("Player_Save_Patch_Prefix: not the local player, skipping save");
+				Logger.LogDebug("Not the local player; skipping save");
 				return;
 			}
 			ZDOID zDOID = __instance.GetZDOID();
 			if (zDOID == ZDOID.None || zDOID != __instance.GetZDOID())
 			{
-				Logger.LogDebug($"Player_Save_Patch_Prefix: no trustworthy data loaded, skipping save");
+				Logger.LogDebug("No trustworthy data loaded; skipping save");
 				return;
 			}
             ZPackage payload = TrophyBags.ToZPackage(); 
@@ -294,17 +310,21 @@ public class Plugin : BaseUnityPlugin
     {
         private static void Postfix(CharacterDrop __instance, ref List<KeyValuePair<GameObject, int>> __result)
         {
+            // Sanity check: by convention, all Unity instances are named like "Abomination(Clone) (Humanoid)",
+            // where the leading part is the PreFab's name, and the latter parts are some of the Scripts attached
+            // to the GameObject. Since there is no way of knowing an instance's PreFab at game-time, only while
+            // in Editor mode, we rely on this convention for now.
             string clone_name = __instance.m_character.GetName();
             if (!clone_name.Contains("(Clone)"))
             {
                 Logger.LogError($"Character instance named {clone_name} does not contain the <(Clone)> substring!");
                 return;
             }
-
             string prefab_name = clone_name.Split("(Clone)")[0];
-            Logger.LogDebug($"CharacterDrop.GenerateDropList.Postfix for {prefab_name}");
+
+            Logger.LogDebug($"{MethodBase.GetCurrentMethod().DeclaringType.Name}.{MethodBase.GetCurrentMethod().Name} for {prefab_name}");
             
-            // removing trophies awared by the build-in logic
+            // Removing trophies awared by the build-in logic
             foreach (KeyValuePair<GameObject, int> drop in __result.ToList())
             {
                 if (drop.Key != null && drop.Key.TryGetComponent<ItemDrop>(out var component) && component.m_itemData.m_shared.m_itemType == ItemDrop.ItemData.ItemType.Trophy)
@@ -314,7 +334,7 @@ public class Plugin : BaseUnityPlugin
                 }
             }
 
-            // adding trophies awared by bag randomizer logic
+            // Adding trophies awared by bag randomizer logic
             foreach (CharacterDrop.Drop drop in __instance.m_drops)
             {
                 if (drop == null)
@@ -324,11 +344,11 @@ public class Plugin : BaseUnityPlugin
                 }
                 if (drop.m_prefab.TryGetComponent<ItemDrop>(out var component) && component.m_itemData.m_shared.m_itemType == ItemDrop.ItemData.ItemType.Trophy)
                 {
-                    Logger.LogDebug($"Drop list for {prefab_name} had a known bag with: {TrophyBags.bags[prefab_name].PrettyPrint()}");
+                    Logger.LogDebug($"Drop list for {prefab_name} had a known bag with:\t{TrophyBags.bags[prefab_name].PrettyPrint()}");
                     bool success = TrophyBags.bags[prefab_name].NewTry(__instance.m_character.GetLevel());
                     if (success)
                     {
-                        // These vanilla checks are kept
+                        // This logic comes from the base game as of v1.0.21
                         int how_many = drop.m_dontScale ? UnityEngine.Random.Range(drop.m_amountMin, drop.m_amountMax) : Game.instance.ScaleDrops(drop.m_prefab, drop.m_amountMin, drop.m_amountMax);
                         if (drop.m_levelMultiplier && !drop.m_levelMultiplierNotAmount)
                         {
@@ -344,7 +364,7 @@ public class Plugin : BaseUnityPlugin
                         }
                         
                         // Inject into the DropList that's about to be spawned
-                        Logger.LogDebug($"Draw success! Adding {how_many} cop" + (how_many == 1 ? "y" : "ies") + $" of {TrophyBags.bags[prefab_name].Trophy.GetName()} to dropping list.");
+                        Logger.LogDebug($"Draw success! Adding {how_many} cop" + (how_many == 1 ? "y" : "ies") + $" of {TrophyBags.bags[prefab_name].Trophy.GetName()} to dropping list");
                         __result.Add(new KeyValuePair<GameObject, int>(TrophyBags.bags[prefab_name].Trophy, how_many));
                     }
                 }
