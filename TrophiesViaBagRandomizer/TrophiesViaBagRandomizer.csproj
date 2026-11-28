@@ -4,7 +4,7 @@
     <TargetFramework>netstandard2.1</TargetFramework>
     <AssemblyName>megapatato.TrophiesViaBagRandomizer</AssemblyName>
     <Product>Trophies via Bag Randomizer</Product>
-    <Version>0.0.1</Version>
+    <Version>0.1.0</Version>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <LangVersion>latest</LangVersion>
     <RestoreAdditionalProjectSources>
@@ -13,13 +13,6 @@
       https://nuget.samboy.dev/v3/index.json
     </RestoreAdditionalProjectSources>
     <RootNamespace>TrophiesViaBagRandomizer</RootNamespace>
-    <!--
-      Valheim uses System.Net.Http v4.2 & System.IO.Compression v4.2, neither of which is available anymore.
-      Currently, I get compiler warnings about building against v4.1 locally. This *should* be fine as the
-      game's runtime will be 4.2, so building against an earlier API should remain compatible on a newer
-      runtime, provided it compiles. Which it does.
-      To supress the warning, use "<NoWarn>MSB3277</NoWarn>".
-    -->
   </PropertyGroup>
 
   <ItemGroup>
