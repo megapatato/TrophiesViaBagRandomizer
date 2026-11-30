@@ -28,6 +28,7 @@ For starred enemies, [each star doubles the likelihood of a drop](https://valhei
  - [x] Bag creation at ZNetScene.Awake: tune logic so the update doesn't create new bags of everything, but just updates values
  - [x] refactor: BjornSleeping and Bjron should both count towards the same trophy bag; track by trophy itself, not enemy type
  - [ ] Bag creation at Player.Load: tune logic so the load doesn't create unnecessary bags, just updates values?
- - [ ] Add a configuration setting for logging verbosity
+ - [x] Add a configuration setting for logging verbosity
+ - [ ] Configuration / console command to purge & reset bags
  - [ ] Console commands to print-out bags?
  - [ ] "immersive" in-game progress reports?

@@ -1,8 +1,10 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using BepInEx;
+using BepInEx.Configuration;
 using BepInEx.Logging;
 using HarmonyLib;
 using UnityEngine;
@@ -16,6 +18,12 @@ public class Plugin : BaseUnityPlugin
     private static Harmony harmony = null;
 
     internal static new ManualLogSource Logger;
+
+    private static readonly string ConfigFileName = MyPluginInfo.PLUGIN_GUID + ".cfg";
+    private static readonly string ConfigFileFullPath = Paths.ConfigPath + Path.DirectorySeparatorChar + ConfigFileName;
+    private static ConfigEntry<bool> LogDebugMessages;
+    public static bool GetLogDebugMessages() => LogDebugMessages.Value;
+
 
     public class Bag
     {
@@ -87,7 +95,10 @@ public class Plugin : BaseUnityPlugin
             {
                 Winner = Size - 1;
                 Tries = starting_tries % Size;
-                Logger.LogDebug($"Bag.Reset overflowed past size {Size} with starting tries of {starting_tries}. Assigning {Winner} as winner and initializing bag at {Tries}");
+                if ( GetLogDebugMessages() )
+                {
+                    Logger.LogDebug($"Bag.Reset overflowed past size {Size} with starting tries of {starting_tries}. Assigning {Winner} as winner and initializing bag at {Tries}");
+                }
             } else {
                 Winner = UnityEngine.Random.Range(starting_tries, Size);
                 Tries = starting_tries;
@@ -98,13 +109,19 @@ public class Plugin : BaseUnityPlugin
         {
             int ending_tries = Tries + (int)Mathf.Pow(2, enemy_level - 1);
             bool awarding = (Tries <= Winner) && (Winner < ending_tries);
-            Logger.LogDebug($"Bag update: tries {Tries}; level {enemy_level}; ending_tries {ending_tries}; winner at {Winner}; awarding {awarding}");
+            if ( GetLogDebugMessages() )
+            {
+                Logger.LogDebug($"Bag update: tries {Tries}; level {enemy_level}; ending_tries {ending_tries}; winner at {Winner}; awarding {awarding}");
+            }
             Tries = ending_tries;
 
             int overflow = ending_tries - Size;
             if (overflow >= 0)
             {
-                Logger.LogDebug($"This bag has run out; resetting with {overflow} initial tries.");
+                if ( GetLogDebugMessages() )
+                {
+                    Logger.LogDebug($"This bag has run out; resetting with {overflow} initial tries.");
+                }
                 Reset(overflow);
             }
             
@@ -186,7 +203,9 @@ public class Plugin : BaseUnityPlugin
                                 trophy_to_bag_map.Add(trophy_name, fresh_bag);
                                 action_taken = "Created new";
                             }
-                            Logger.LogDebug($"{action_taken,14} bag for {trophy_name,30}\t-> {trophy_to_bag_map[trophy_name].PrettyPrint()}");
+                            if ( GetLogDebugMessages() ) {
+                                Logger.LogDebug($"{action_taken,14} bag for {trophy_name,30}\t-> {trophy_to_bag_map[trophy_name].PrettyPrint()}");
+                            }
                         }
                     }
                 }
@@ -210,11 +229,13 @@ public class Plugin : BaseUnityPlugin
 
                     if (trophy_to_bag_map.ContainsKey(trophy_name)) {
                         bool updated_bag = trophy_to_bag_map[trophy_name].TryProgressFrom(save_game_bag);
-                        Logger.LogDebug((updated_bag ? "Imported" : "Reset") + $" bag! {trophy_name,30}\t-> {trophy_to_bag_map[trophy_name].PrettyPrint()}");
+                        if ( GetLogDebugMessages() ) {
+                            Logger.LogDebug((updated_bag ? "Imported" : "Reset") + $" bag! {trophy_name,30}\t-> {trophy_to_bag_map[trophy_name].PrettyPrint()}");
+                        }
                     }
                     else
                     {
-                        Logger.LogInfo($"Bag for {trophy_name} no longer found in game's enemy name list; ignoring its data");
+                        Logger.LogInfo($"{trophy_name} no longer found in game's list of trophy drops; dumping its save-game bag");
                     }
                     
                 }
@@ -247,6 +268,46 @@ public class Plugin : BaseUnityPlugin
         harmony.PatchAll(Assembly.GetExecutingAssembly());
         Logger = base.Logger;
         Logger.LogInfo($"Plugin {MyPluginInfo.PLUGIN_GUID} has arrived!");
+        
+        // Configuration startup
+        Config.SaveOnConfigSet = false;
+        LogDebugMessages = Config.Bind("General", "Enable debug logging", false, "Enable or disable the printing of debug messages to the standard console & log file.");
+        Config.Save();
+        Config.SaveOnConfigSet = true;
+        SetupWatcher();
+    }
+
+    private void OnDestroy()
+    {
+        Config.Save();
+    }
+
+    private void SetupWatcher()
+    {
+        FileSystemWatcher watcher = new(Paths.ConfigPath, ConfigFileName);
+        watcher.Changed += ReadConfigValues;
+        watcher.Created += ReadConfigValues;
+        watcher.Renamed += ReadConfigValues;
+        watcher.IncludeSubdirectories = true;
+        watcher.SynchronizingObject = ThreadingHelper.SynchronizingObject;
+        watcher.EnableRaisingEvents = true;
+    }
+
+    private void ReadConfigValues(object sender, FileSystemEventArgs e)
+    {
+        if (!File.Exists(ConfigFileFullPath)) return;
+        try
+        {
+            if ( GetLogDebugMessages() )
+            {
+                Logger.LogDebug($"Reloading configuration from file <<{ConfigFileName}>>");
+            }
+            Config.Reload();
+        }
+        catch
+        {
+            Logger.LogError($"Error loading file <<{ConfigFileName}>>");
+        }
     }
 
 
@@ -255,7 +316,10 @@ public class Plugin : BaseUnityPlugin
     {
         private static void Postfix()
         {
-            Logger.LogDebug($"{MethodBase.GetCurrentMethod().DeclaringType.Name}.{MethodBase.GetCurrentMethod().Name}");
+            if ( GetLogDebugMessages() )
+            {
+                Logger.LogDebug($"{MethodBase.GetCurrentMethod().DeclaringType.Name}.{MethodBase.GetCurrentMethod().Name}");
+            }
             TrophyBags.UpdateFromZNet();
         }
     }
@@ -266,21 +330,32 @@ public class Plugin : BaseUnityPlugin
     {
         static void Postfix(Player __instance)
         {
-            Logger.LogDebug($"{MethodBase.GetCurrentMethod().DeclaringType.Name}.{MethodBase.GetCurrentMethod().Name}");
+            if ( GetLogDebugMessages() )
+            {
+                Logger.LogDebug($"{MethodBase.GetCurrentMethod().DeclaringType.Name}.{MethodBase.GetCurrentMethod().Name}");
+            }
             if (__instance.GetZDOID() == ZDOID.None)
             {
-                Logger.LogDebug("No ZDOID yet; skipping load");
+                if ( GetLogDebugMessages() ) {
+                    Logger.LogDebug("No ZDOID yet; skipping load");
+                }
                 return;
             }
             if (__instance.m_customData.TryGetValue(MyPluginInfo.PLUGIN_NAME, out string data))
             {
-                Logger.LogDebug($"<<{MyPluginInfo.PLUGIN_NAME}>> key found in player.m_customData; loading trophy progress");
+                if ( GetLogDebugMessages() )
+                {
+                    Logger.LogDebug($"<<{MyPluginInfo.PLUGIN_NAME}>> key found in player.m_customData; loading trophy progress");
+                }
                 ZPackage payload = new(data);
                 TrophyBags.LoadZPackage(payload);
             }
             else
             {
-                Logger.LogDebug($"<<{MyPluginInfo.PLUGIN_NAME}>> not found in player.m_customData");
+                if ( GetLogDebugMessages() )
+                {
+                    Logger.LogDebug($"<<{MyPluginInfo.PLUGIN_NAME}>> not found in player.m_customData");
+                }
             }
 
         }
@@ -292,16 +367,22 @@ public class Plugin : BaseUnityPlugin
     {
         static void Prefix(Player __instance)
         {
-            Logger.LogDebug($"{MethodBase.GetCurrentMethod().DeclaringType.Name}.{MethodBase.GetCurrentMethod().Name}");
+            if ( GetLogDebugMessages() ) {
+                Logger.LogDebug($"{MethodBase.GetCurrentMethod().DeclaringType.Name}.{MethodBase.GetCurrentMethod().Name}");
+            }
 			if (Player.m_localPlayer == null || __instance != Player.m_localPlayer)
 			{
-				Logger.LogDebug("Not the local player; skipping save");
+                if ( GetLogDebugMessages() ) {
+    				Logger.LogDebug("Not the local player; skipping save");
+                }
 				return;
 			}
 			ZDOID zDOID = __instance.GetZDOID();
 			if (zDOID == ZDOID.None || zDOID != __instance.GetZDOID())
 			{
-				Logger.LogDebug("No trustworthy data loaded; skipping save");
+                if ( GetLogDebugMessages() ) {
+    				Logger.LogDebug("No trustworthy data loaded; skipping save");
+                }
 				return;
 			}
             ZPackage payload = TrophyBags.ToZPackage();
@@ -322,19 +403,24 @@ public class Plugin : BaseUnityPlugin
             string clone_name = __instance.m_character.GetName();
             if (!clone_name.Contains("(Clone)"))
             {
-                Logger.LogError($"Character instance named {clone_name} does not contain the <(Clone)> substring!");
+                Logger.LogInfo($"Character instance named {clone_name} does not contain the <(Clone)> substring");
                 return;
             }
             string prefab_name = clone_name.Split("(Clone)")[0];
 
-            Logger.LogDebug($"{MethodBase.GetCurrentMethod().DeclaringType.Name}.{MethodBase.GetCurrentMethod().Name} for {prefab_name}");
+            if ( GetLogDebugMessages() ) {
+                Logger.LogDebug($"{MethodBase.GetCurrentMethod().DeclaringType.Name}.{MethodBase.GetCurrentMethod().Name} for {prefab_name}");
+            }
             
             // Removing trophies awarded by the build-in logic
             foreach (KeyValuePair<GameObject, int> drop in __result.ToList())
             {
                 if (drop.Key != null && drop.Key.TryGetComponent<ItemDrop>(out var component) && component.m_itemData.m_shared.m_itemType == ItemDrop.ItemData.ItemType.Trophy)
                 {
-                    Logger.LogDebug($"Found trophy {component.m_itemData.m_shared.m_name} in drop table of {prefab_name} from built-in logic; removing it.");
+                    if ( GetLogDebugMessages() ) 
+                    {
+                        Logger.LogDebug($"Found trophy {component.m_itemData.m_shared.m_name} in drop table of {prefab_name} from built-in logic; removing it.");
+                    }
                     __result.Remove(drop);
                 }
             }
@@ -344,13 +430,16 @@ public class Plugin : BaseUnityPlugin
             {
                 if (drop == null)
                 {
-                    Logger.LogInfo("Got a null in the drop list. CharacterDrops.m_drops must be List<Drop?>");
+                    Logger.LogInfo("Surprise! Got a null in the drop list. CharacterDrops.m_drops must be List<Drop?>");
                     continue;
                 }
                 if (drop.m_prefab.TryGetComponent<ItemDrop>(out var component) && component.m_itemData.m_shared.m_itemType == ItemDrop.ItemData.ItemType.Trophy)
                 {
                     string trophy_name = drop.m_prefab.GetName();
-                    Logger.LogDebug($"Drop list for {prefab_name} had a known bag with:\t{TrophyBags.trophy_to_bag_map[trophy_name].PrettyPrint()}");
+                    if ( GetLogDebugMessages() )
+                    {
+                        Logger.LogDebug($"Drop list for {prefab_name} had a known bag with:\t{TrophyBags.trophy_to_bag_map[trophy_name].PrettyPrint()}");
+                    }
                     bool success = TrophyBags.trophy_to_bag_map[trophy_name].NewTry(__instance.m_character.GetLevel());
                     if (success)
                     {
@@ -370,7 +459,10 @@ public class Plugin : BaseUnityPlugin
                         }
                         
                         // Inject into the DropList that's about to be spawned
-                        Logger.LogDebug($"Draw success! Adding {how_many} cop" + (how_many == 1 ? "y" : "ies") + $" of {trophy_name} to dropping list");
+                        if ( GetLogDebugMessages() )
+                        {
+                            Logger.LogDebug($"Draw success! Adding {how_many} cop" + (how_many == 1 ? "y" : "ies") + $" of {trophy_name} to dropping list");
+                        }
                         __result.Add(new KeyValuePair<GameObject, int>(TrophyBags.trophy_to_bag_map[trophy_name].Trophy, how_many));
                     }
                 }
