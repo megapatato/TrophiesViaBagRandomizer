@@ -19,6 +19,8 @@ It randomly determines one of these tries to be the winner (or reads it from a s
 
 For starred enemies, [each star doubles the likelihood of a drop](https://valheim.weirdgloop.org/w/Skeleton#Drops). For this code, each star doubles the number of draws from the bag: if a 0-star skeleton advances it by 1, then a 1-star skeleton by 2, a 2-star by 4, and so on. Special handling is done when overflowing a bag, generating the next bag with progress already done in it and a trophy in future tries; this maintains the expected probability true, while still rewarding the player for their progress.
 
+Bag progress is persisted into the character's save-game. As the tries are only advanced by defeating enemies, reloading & rekilling the enemy does not change the outcome; however the trophy is guaranteed in a fixed number of tries. In other words "save scumming" is not possible, but neither is it necessary.
+
 > [!NOTE]
 > As of Valheim v1.0.31, the game uses `System.Net.Http` v4.2 & `System.IO.Compression` v4.2, neither of which is available anymore. Currently, I get compiler warnings about building against v4.1 locally. This *should* be fine as the game's runtime will be 4.2, so building against an earlier API should remain compatible on a newer runtime, provided it compiles. Which it does. Regardless, to supress the warning in the `.csproj` file: `<NoWarn>MSB3277</NoWarn>`
 

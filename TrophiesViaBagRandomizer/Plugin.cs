@@ -394,19 +394,25 @@ public class Plugin : BaseUnityPlugin
     [HarmonyPatch(typeof(CharacterDrop), nameof(CharacterDrop.GenerateDropList))]
     private static class CharacterDrop_GenerateDropList_Patch
     {
+        static readonly string clone_rune = "(Clone)";
         private static void Postfix(CharacterDrop __instance, ref List<KeyValuePair<GameObject, int>> __result)
         {
             // Sanity check: by convention, all Unity instances are named like "Abomination(Clone) (Humanoid)",
             // where the leading part is the PreFab's name, and the latter parts are some of the Scripts attached
             // to the GameObject. Since there is no way of knowing an instance's PreFab at game-time, only while
-            // in Editor mode, we rely on this convention for now.
+            // in Editor mode, we do some string searching. This is just used for prettier-printing            
             string clone_name = __instance.m_character.GetName();
-            if (!clone_name.Contains("(Clone)"))
+            string prefab_name;
+            int name_end = clone_name.IndexOf(clone_rune);
+            if (name_end == -1)
             {
-                Logger.LogInfo($"Character instance named {clone_name} does not contain the <(Clone)> substring");
-                return;
+                Logger.LogInfo($"Character instance named <{clone_name}> does not contain the <{clone_rune}> substring");
+                prefab_name = clone_name;
             }
-            string prefab_name = clone_name.Split("(Clone)")[0];
+            else
+            {
+                prefab_name = clone_name[..name_end];
+            }
 
             if ( GetLogDebugMessages() ) {
                 Logger.LogDebug($"{MethodBase.GetCurrentMethod().DeclaringType.Name}.{MethodBase.GetCurrentMethod().Name} for {prefab_name}");
@@ -443,7 +449,7 @@ public class Plugin : BaseUnityPlugin
                     bool success = TrophyBags.trophy_to_bag_map[trophy_name].NewTry(__instance.m_character.GetLevel());
                     if (success)
                     {
-                        // This logic comes from the base game as of v1.0.21
+                        // This logic comes from the game v1.0.21 -> v1.0.31; see CharacterDrop.GenerateDropList.num8
                         int how_many = drop.m_dontScale ? UnityEngine.Random.Range(drop.m_amountMin, drop.m_amountMax) : Game.instance.ScaleDrops(drop.m_prefab, drop.m_amountMin, drop.m_amountMax);
                         if (drop.m_levelMultiplier && !drop.m_levelMultiplierNotAmount)
                         {
